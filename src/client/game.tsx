@@ -9,22 +9,33 @@ export const App = () => {
   const [error, setError] = useState('');
   const [showFeedback, setShowFeedback] = useState(false);
 
-  const loadGame = async () => {
-    try {
-      const response = await fetch('/api/init');
-      if (!response.ok) throw new Error('Unable to load game');
-      const data: GameSessionResponse = await response.json();
-      setGame(data);
-      setShowFeedback(Boolean(data.lastDecision));
-    } catch {
-      setError('Could not load your game. Please try again.');
-    } finally {
-      setLoading(false);
-    }
+  const loadGame = async (): Promise<GameSessionResponse> => {
+    const response = await fetch('/api/init');
+    if (!response.ok) throw new Error('Unable to load game');
+    return response.json() as Promise<GameSessionResponse>;
   };
 
   useEffect(() => {
-    void loadGame();
+    let active = true;
+
+    void loadGame()
+      .then((data) => {
+        if (!active) return;
+        setGame(data);
+        setShowFeedback(Boolean(data.lastDecision));
+      })
+      .catch(() => {
+        if (active) {
+          setError('Could not load your game. Please try again.');
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const decide = async (decision: Decision) => {
@@ -79,7 +90,15 @@ export const App = () => {
         <button onClick={() => {
           setLoading(true);
           setError('');
-          void loadGame();
+          void loadGame()
+            .then((data) => {
+              setGame(data);
+              setShowFeedback(Boolean(data.lastDecision));
+            })
+            .catch(() => {
+              setError('Could not load your game. Please try again.');
+            })
+            .finally(() => setLoading(false));
         }} className="mt-5 bg-orange-500 p-3 rounded-xl">
           Retry
         </button>
