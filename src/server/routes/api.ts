@@ -117,7 +117,6 @@ api.get('/init', async (c) => {
     return c.json(
       await buildResponse(
         identity.postId,
-        identity.userId,
         date,
         session
       )
@@ -206,7 +205,6 @@ api.post('/decision', async (c) => {
     return c.json(
       await buildResponse(
         identity.postId,
-        identity.userId,
         date,
         session
       )
