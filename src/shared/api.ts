@@ -1,18 +1,29 @@
-export type InitResponse = {
-  type: 'init';
+import type { Decision, GameResult, Scenario } from './game';
+
+export type LastDecision = {
+  scenarioId: string;
+  decision: Decision;
+  correct: boolean;
+  explanation: string;
+};
+
+export type GameSessionResponse = {
+  type: 'game';
   postId: string;
-  count: number;
   username: string;
+  date: string;
+  scenarios: Scenario[];
+  result: GameResult;
+  currentIndex: number;
+  lastDecision: LastDecision | null;
 };
 
-export type IncrementResponse = {
-  type: 'increment';
-  postId: string;
-  count: number;
+export type DecisionRequest = {
+  scenarioId: string;
+  decision: Decision;
 };
 
-export type DecrementResponse = {
-  type: 'decrement';
-  postId: string;
-  count: number;
+export type ErrorResponse = {
+  status: 'error';
+  message: string;
 };

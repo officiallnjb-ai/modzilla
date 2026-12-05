@@ -1,93 +1,222 @@
 import { Hono } from 'hono';
 import { context, redis, reddit } from '@devvit/web/server';
+import {
+  getDailyScenarios,
+  createGameResult,
+  recordDecision,
+} from '../../shared/game';
 import type {
-  DecrementResponse,
-  IncrementResponse,
-  InitResponse,
+  Decision,
+  GameSessionResponse,
+  DecisionRequest,
+  LastDecision,
 } from '../../shared/api';
 
-type ErrorResponse = {
-  status: 'error';
-  message: string;
+type StoredSession = {
+  result: GameSessionResponse['result'];
+  currentIndex: number;
+  lastDecision: LastDecision | null;
 };
 
 export const api = new Hono();
 
-api.get('/init', async (c) => {
-  const { postId } = context;
+const getIdentity = () => {
+  const { postId, userId } = context;
 
-  if (!postId) {
-    console.error('API Init Error: postId not found in devvit context');
-    return c.json<ErrorResponse>(
-      {
-        status: 'error',
-        message: 'postId is required but missing from context',
-      },
-      400
+  if (!postId || !userId) {
+    return null;
+  }
+
+  return { postId, userId };
+};
+
+const getToday = () => new Date().toISOString().slice(0, 10);
+
+const getSessionKey = (
+  postId: string,
+  userId: string,
+  date: string
+) => `modzilla:game:${postId}:${userId}:${date}`;
+
+const isDecision = (value: unknown): value is Decision =>
+  value === 'approve' || value === 'remove' || value === 'lock';
+
+const loadSession = async (
+  postId: string,
+  userId: string,
+  date: string
+): Promise<StoredSession> => {
+  const key = getSessionKey(postId, userId, date);
+  const saved = await redis.get(key);
+
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved) as StoredSession;
+
+      if (
+        parsed &&
+        parsed.result &&
+        typeof parsed.currentIndex === 'number' &&
+        parsed.currentIndex >= 0 &&
+        parsed.currentIndex <= 8
+      ) {
+        return parsed;
+      }
+    } catch {
+      console.error('Invalid saved MODZILLA session; creating a new session.');
+    }
+  }
+
+  const session: StoredSession = {
+    result: createGameResult(),
+    currentIndex: 0,
+    lastDecision: null,
+  };
+
+  await redis.set(key, JSON.stringify(session));
+  return session;
+};
+
+const buildResponse = async (
+  postId: string,
+  userId: string,
+  date: string,
+  session: StoredSession
+): Promise<GameSessionResponse> => {
+  const username = await reddit.getCurrentUsername();
+
+  return {
+    type: 'game',
+    postId,
+    username: username ?? 'player',
+    date,
+    scenarios: getDailyScenarios(date),
+    result: session.result,
+    currentIndex: session.currentIndex,
+    lastDecision: session.lastDecision,
+  };
+};
+
+api.get('/init', async (c) => {
+  const identity = getIdentity();
+
+  if (!identity) {
+    return c.json(
+      { status: 'error', message: 'Reddit player or post context is missing.' },
+      401
     );
   }
 
   try {
-    const [count, username] = await Promise.all([
-      redis.get('count'),
-      reddit.getCurrentUsername(),
-    ]);
+    const date = getToday();
+    const session = await loadSession(
+      identity.postId,
+      identity.userId,
+      date
+    );
 
-    return c.json<InitResponse>({
-      type: 'init',
-      postId: postId,
-      count: count ? parseInt(count) : 0,
-      username: username ?? 'anonymous',
-    });
+    return c.json(
+      await buildResponse(
+        identity.postId,
+        identity.userId,
+        date,
+        session
+      )
+    );
   } catch (error) {
-    console.error(`API Init Error for post ${postId}:`, error);
-    let errorMessage = 'Unknown error during initialization';
-    if (error instanceof Error) {
-      errorMessage = `Initialization failed: ${error.message}`;
+    console.error('MODZILLA initialization failed:', error);
+    return c.json(
+      { status: 'error', message: 'Unable to load your game. Please retry.' },
+      500
+    );
+  }
+});
+
+api.post('/decision', async (c) => {
+  const identity = getIdentity();
+
+  if (!identity) {
+    return c.json(
+      { status: 'error', message: 'Reddit player or post context is missing.' },
+      401
+    );
+  }
+
+  try {
+    const body = await c.req.json<DecisionRequest>();
+
+    if (
+      typeof body.scenarioId !== 'string' ||
+      !isDecision(body.decision)
+    ) {
+      return c.json(
+        { status: 'error', message: 'Invalid moderation decision.' },
+        400
+      );
     }
-    return c.json<ErrorResponse>(
-      { status: 'error', message: errorMessage },
-      400
+
+    const date = getToday();
+    const scenarios = getDailyScenarios(date);
+    const session = await loadSession(
+      identity.postId,
+      identity.userId,
+      date
+    );
+
+    const scenario = scenarios[session.currentIndex];
+
+    if (!scenario || session.result.completed) {
+      return c.json(
+        { status: 'error', message: 'This daily game is already complete.' },
+        409
+      );
+    }
+
+    if (scenario.id !== body.scenarioId) {
+      return c.json(
+        { status: 'error', message: 'This scenario is no longer current. Refresh your game.' },
+        409
+      );
+    }
+
+    const correct = body.decision === scenario.correctDecision;
+
+    session.result = recordDecision(
+      session.result,
+      scenario,
+      body.decision
+    );
+
+    session.currentIndex = session.result.total;
+
+    session.lastDecision = {
+      scenarioId: scenario.id,
+      decision: body.decision,
+      correct,
+      explanation: scenario.explanation,
+    };
+
+    const key = getSessionKey(
+      identity.postId,
+      identity.userId,
+      date
+    );
+
+    await redis.set(key, JSON.stringify(session));
+
+    return c.json(
+      await buildResponse(
+        identity.postId,
+        identity.userId,
+        date,
+        session
+      )
+    );
+  } catch (error) {
+    console.error('MODZILLA decision failed:', error);
+    return c.json(
+      { status: 'error', message: 'Unable to record your decision. Please retry.' },
+      500
     );
   }
-});
-
-api.post('/increment', async (c) => {
-  const { postId } = context;
-  if (!postId) {
-    return c.json<ErrorResponse>(
-      {
-        status: 'error',
-        message: 'postId is required',
-      },
-      400
-    );
-  }
-
-  const count = await redis.incrBy('count', 1);
-  return c.json<IncrementResponse>({
-    count,
-    postId,
-    type: 'increment',
-  });
-});
-
-api.post('/decrement', async (c) => {
-  const { postId } = context;
-  if (!postId) {
-    return c.json<ErrorResponse>(
-      {
-        status: 'error',
-        message: 'postId is required',
-      },
-      400
-    );
-  }
-
-  const count = await redis.incrBy('count', -1);
-  return c.json<DecrementResponse>({
-    count,
-    postId,
-    type: 'decrement',
-  });
 });
