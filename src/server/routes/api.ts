@@ -79,7 +79,6 @@ const loadSession = async (
 
 const buildResponse = async (
   postId: string,
-  userId: string,
   date: string,
   session: StoredSession
 ): Promise<GameSessionResponse> => {

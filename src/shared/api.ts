@@ -27,3 +27,5 @@ export type ErrorResponse = {
   status: 'error';
   message: string;
 };
+
+export type { Decision } from './game';
