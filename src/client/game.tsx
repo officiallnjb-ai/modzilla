@@ -1,6 +1,10 @@
 import './index.css';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { GameSessionResponse, Decision } from '../shared/api';
+import {
+  getModeratorPersonality,
+  getModeratorReaction,
+} from '../shared/game';
 
 export const App = () => {
   const [game, setGame] = useState<GameSessionResponse | null>(null);
@@ -8,6 +12,99 @@ export const App = () => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [showFeedback, setShowFeedback] = useState(false);
+  const [audioEnabled, setAudioEnabled] = useState(false);
+
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const masterGainRef = useRef<GainNode | null>(null);
+  const musicTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const getAudioContext = (): AudioContext | null => {
+    if (typeof window === 'undefined' || !window.AudioContext) return null;
+
+    if (!audioContextRef.current) {
+      const context = new AudioContext();
+      const master = context.createGain();
+      master.gain.value = 0.7;
+      master.connect(context.destination);
+      audioContextRef.current = context;
+      masterGainRef.current = master;
+    }
+
+    const context = audioContextRef.current;
+    if (context.state === 'suspended') void context.resume();
+    return context;
+  };
+
+  const playTone = (
+    frequency: number,
+    duration = 0.16,
+    waveform: OscillatorType = 'sine',
+    volume = 0.045,
+    delay = 0
+  ) => {
+    const context = getAudioContext();
+    const master = masterGainRef.current;
+    if (!context || !master) return;
+
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    const start = context.currentTime + delay;
+
+    oscillator.type = waveform;
+    oscillator.frequency.setValueAtTime(frequency, start);
+    gain.gain.setValueAtTime(volume, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+
+    oscillator.connect(gain);
+    gain.connect(master);
+    oscillator.start(start);
+    oscillator.stop(start + duration);
+  };
+
+  const playDecisionSound = (decision: Decision) => {
+    const notes: Record<Decision, number[]> = {
+      approve: [660, 880],
+      remove: [220, 165],
+      lock: [440, 330],
+    };
+
+    notes[decision].forEach((frequency, index) => {
+      playTone(frequency, 0.12, 'square', 0.025, index * 0.09);
+    });
+  };
+
+  const startBackgroundMusic = () => {
+    if (musicTimerRef.current) return;
+    if (!getAudioContext()) return;
+
+    const melody = [392, 440, 523, 440, 349, 392, 440, 330];
+    let note = 0;
+
+    musicTimerRef.current = setInterval(() => {
+      playTone(melody[note % melody.length] ?? 392, 0.38, 'triangle', 0.012);
+      note++;
+    }, 520);
+  };
+
+  const stopBackgroundMusic = () => {
+    if (musicTimerRef.current) {
+      clearInterval(musicTimerRef.current);
+      musicTimerRef.current = null;
+    }
+  };
+
+  const toggleAudio = () => {
+    if (audioEnabled) {
+      stopBackgroundMusic();
+      setAudioEnabled(false);
+      return;
+    }
+
+    setAudioEnabled(true);
+    getAudioContext();
+    startBackgroundMusic();
+    playTone(523, 0.2, 'sine', 0.04);
+  };
 
   const loadGame = async (): Promise<GameSessionResponse> => {
     const response = await fetch('/api/init');
@@ -38,11 +135,22 @@ export const App = () => {
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      stopBackgroundMusic();
+      if (audioContextRef.current) {
+        void audioContextRef.current.close();
+      }
+    };
+  }, []);
+
   const decide = async (decision: Decision) => {
     if (!game || submitting) return;
 
     const scenario = game.scenarios[game.currentIndex];
     if (!scenario) return;
+
+    if (audioEnabled) playDecisionSound(decision);
 
     setSubmitting(true);
     setError('');
@@ -64,6 +172,16 @@ export const App = () => {
       }
 
       setGame(data as GameSessionResponse);
+
+      if (audioEnabled) {
+        if (data.lastDecision?.correct) {
+          playTone(784, 0.22, 'sine', 0.055);
+          playTone(988, 0.28, 'sine', 0.045, 0.16);
+        } else {
+          playTone(196, 0.32, 'sawtooth', 0.04);
+        }
+      }
+
       setShowFeedback(true);
     } catch (err) {
       setError(
@@ -119,6 +237,15 @@ export const App = () => {
           </p>
           <h1 className="text-3xl font-black mt-1">MODZILLA</h1>
         </div>
+        <button
+          type="button"
+          onClick={toggleAudio}
+          aria-pressed={audioEnabled}
+          aria-label={audioEnabled ? 'Mute sounds and music' : 'Enable sounds and music'}
+          className="bg-[#1e293b] border border-gray-700 rounded-xl px-3 py-2 text-xs font-bold"
+        >
+          {audioEnabled ? '🔊 SOUND ON' : '🔇 SOUND OFF'}
+        </button>
         <div className="text-right">
           <p className="text-gray-400 text-xs">PLAYER</p>
           <p className="font-bold">{game.username}</p>
@@ -138,6 +265,33 @@ export const App = () => {
             {result.chaos}%
           </p>
         </div>
+      </section>
+
+      <section className="mt-4 bg-[#1e293b] rounded-2xl p-4">
+        <div className="flex justify-between items-center mb-2">
+          <span className="text-sm font-bold">🌪️ CHAOS METER</span>
+          <span className="text-sm font-black text-red-400">
+            {result.chaos <= 20 ? 'UNDER CONTROL' :
+             result.chaos <= 50 ? 'GETTING WILD' :
+             result.chaos <= 75 ? 'TOTAL MAYHEM' : 'INTERNET APOCALYPSE'}
+          </span>
+        </div>
+        <div
+          className="h-4 bg-gray-700 rounded-full overflow-hidden"
+          role="progressbar"
+          aria-label="Community chaos"
+          aria-valuenow={result.chaos}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-yellow-400 via-orange-500 to-red-600 transition-all duration-700 ease-out"
+            style={{ width: `${result.chaos}%` }}
+          />
+        </div>
+        <p className="text-xs text-gray-400 mt-2">
+          Every decision changes the temperature of your community.
+        </p>
       </section>
 
       <section className="mt-6">
@@ -172,6 +326,20 @@ export const App = () => {
             {result.correct}/8
           </p>
           <p className="text-gray-400">Correct decisions</p>
+          <div className="mt-7 bg-[#101827] rounded-2xl p-5 border border-orange-500/40">
+            <p className="text-orange-400 text-xs font-bold tracking-widest">
+              YOUR MODERATOR PERSONALITY
+            </p>
+            <div className="text-5xl mt-4">
+              {getModeratorPersonality(result).emoji}
+            </div>
+            <h3 className="text-xl font-black mt-3">
+              {getModeratorPersonality(result).title}
+            </h3>
+            <p className="text-gray-300 text-sm mt-3 leading-relaxed">
+              {getModeratorPersonality(result).description}
+            </p>
+          </div>
           <p className="mt-5 text-sm text-gray-300">
             Come back tomorrow for a new daily challenge.
           </p>
@@ -189,6 +357,14 @@ export const App = () => {
           <p className="text-gray-300 mt-4">
             {game.lastDecision.explanation}
           </p>
+          <div className="mt-5 bg-[#101827] border border-orange-500/40 rounded-xl p-4">
+            <p className="text-orange-400 text-xs font-black tracking-wider">
+              🤖 MODZILLA SAYS
+            </p>
+            <p className="text-white mt-2 font-semibold">
+              {getModeratorReaction(game.lastDecision)}
+            </p>
+          </div>
           <p className="mt-4 text-sm text-gray-400">
             Your decision: {game.lastDecision.decision.toUpperCase()}
           </p>

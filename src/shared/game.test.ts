@@ -5,6 +5,8 @@ import {
   createGameResult,
   getDailyScenarios,
   recordDecision,
+  getModeratorPersonality,
+  getModeratorReaction,
 } from './game.ts';
 
 test('the game contains eight unique moderation scenarios', () => {
@@ -74,4 +76,79 @@ test('completed games cannot accept additional decisions', () => {
   const unchanged = recordDecision(result, SCENARIOS[0], 'remove');
 
   assert.deepEqual(unchanged, result);
+});
+
+
+test('correct moderation decisions produce contextual funny reactions', () => {
+  assert.match(
+    getModeratorReaction({ correct: true, decision: 'approve' }),
+    /community/i
+  );
+  assert.match(
+    getModeratorReaction({ correct: true, decision: 'remove' }),
+    /spam/i
+  );
+  assert.match(
+    getModeratorReaction({ correct: true, decision: 'lock' }),
+    /moderator/i
+  );
+});
+
+test('incorrect decisions produce different contextual reactions', () => {
+  assert.match(
+    getModeratorReaction({ correct: false, decision: 'approve' }),
+    /comment section/i
+  );
+  assert.match(
+    getModeratorReaction({ correct: false, decision: 'remove' }),
+    /ban hammer/i
+  );
+  assert.match(
+    getModeratorReaction({ correct: false, decision: 'lock' }),
+    /lockdown/i
+  );
+});
+
+test('excellent moderators earn the Community Guardian personality', () => {
+  const result = {
+    trust: 98,
+    chaos: 0,
+    correct: 8,
+    total: 8,
+    completed: true,
+  };
+  assert.equal(getModeratorPersonality(result).title, 'The Community Guardian');
+});
+
+test('high chaos earns the Chaos Magnet personality', () => {
+  const result = {
+    trust: 30,
+    chaos: 48,
+    correct: 2,
+    total: 8,
+    completed: true,
+  };
+  assert.equal(getModeratorPersonality(result).title, 'The Chaos Magnet');
+});
+
+test('low community trust earns the Iron Fist personality', () => {
+  const result = {
+    trust: 42,
+    chaos: 16,
+    correct: 3,
+    total: 8,
+    completed: true,
+  };
+  assert.equal(getModeratorPersonality(result).title, 'The Iron Fist');
+});
+
+test('balanced moderation earns the Peacekeeper personality', () => {
+  const result = {
+    trust: 70,
+    chaos: 20,
+    correct: 5,
+    total: 8,
+    completed: true,
+  };
+  assert.equal(getModeratorPersonality(result).title, 'The Peacekeeper');
 });

@@ -133,3 +133,65 @@ export function recordDecision(
     completed: nextTotal === SCENARIOS.length,
   };
 }
+
+
+export type ModeratorPersonality = {
+  title: string;
+  emoji: string;
+  description: string;
+};
+
+export function getModeratorReaction(lastDecision: {
+  correct: boolean;
+  decision: Decision;
+}): string {
+  if (lastDecision.correct) {
+    const reactions: Record<Decision, string> = {
+      approve: 'The community breathes a sigh of relief. Nice call!',
+      remove: 'Spam eliminated. The feed thanks you!',
+      lock: 'Drama contained. Somebody get this moderator a coffee!',
+    };
+    return reactions[lastDecision.decision];
+  }
+
+  const reactions: Record<Decision, string> = {
+    approve: 'You let that one slide. The comment section is plotting!',
+    remove: 'Whoa! Not everything deserves the ban hammer!',
+    lock: 'Easy there, moderator. Not every disagreement needs a lockdown!',
+  };
+  return reactions[lastDecision.decision];
+}
+
+export function getModeratorPersonality(
+  result: GameResult
+): ModeratorPersonality {
+  if (result.correct >= 6) {
+    return {
+      title: 'The Community Guardian',
+      emoji: '🛡️',
+      description: 'You protect the community while keeping good conversations alive. A moderator people can trust.',
+    };
+  }
+
+  if (result.chaos >= 40) {
+    return {
+      title: 'The Chaos Magnet',
+      emoji: '🌪️',
+      description: 'Somehow, every decision turns into another internet incident. The community will remember this day!',
+    };
+  }
+
+  if (result.trust <= 45) {
+    return {
+      title: 'The Iron Fist',
+      emoji: '⚔️',
+      description: 'Your moderation style is tough. The rules are enforced, but the community trust needs rebuilding.',
+    };
+  }
+
+  return {
+    title: 'The Peacekeeper',
+    emoji: '☮️',
+    description: 'You keep the community moving and try to balance order with open discussion.',
+  };
+}
