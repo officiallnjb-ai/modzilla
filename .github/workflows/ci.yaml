@@ -1,10 +1,11 @@
-name: MODZILLA Cloud Build
+name: MODZILLA Cloud Build and Upload
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -37,3 +38,14 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+      - name: Upload private Devvit app
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        env:
+          DEVVIT_AUTH_TOKEN: ${{ secrets.DEVVIT_AUTH_TOKEN }}
+        run: |
+          if [ -z "$DEVVIT_AUTH_TOKEN" ]; then
+            echo "DEVVIT_AUTH_TOKEN secret is missing"
+            exit 1
+          fi
+          npx devvit upload --verbose
