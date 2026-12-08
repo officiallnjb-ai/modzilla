@@ -188,7 +188,7 @@ api.post('/decision', async (c) => {
 
     if (!scenario || session.result.completed) {
       return c.json(
-        { status: 'error', message: 'This daily game is already complete.' },
+        { status: 'error', message: 'This round is already complete.' },
         409
       );
     }

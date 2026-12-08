@@ -1,6 +1,6 @@
-import * as practiceModule from './practice';
-import { SCENARIOS } from './game';
-import type { Scenario } from './game';
+import * as practiceModule from './practice.ts';
+import { SCENARIOS } from './game.ts';
+import type { Scenario } from './game.ts';
 
 function isScenario(value: unknown): value is Scenario {
   if (!value || typeof value !== 'object') return false;
