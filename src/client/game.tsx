@@ -192,6 +192,36 @@ export const App = () => {
     }
   };
 
+  const startNextRound = async () => {
+    if (!game || submitting) return;
+
+    setSubmitting(true);
+    setError('');
+
+    try {
+      const response = await fetch('/api/next', {
+        method: 'POST',
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Unable to start the next round.');
+      }
+
+      setGame(data as GameSessionResponse);
+      setShowFeedback(false);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to start the next round. Please retry.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   if (loading) {
     return (
       <main className="min-h-screen bg-[#101827] text-white flex items-center justify-center">
@@ -296,7 +326,7 @@ export const App = () => {
 
       <section className="mt-6">
         <div className="flex justify-between text-sm mb-2">
-          <span className="font-bold">DAILY PROGRESS</span>
+          <span className="font-bold">{game.mode === 'practice' ? 'PRACTICE PROGRESS' : 'DAILY PROGRESS'}</span>
           <span className="text-orange-400">
             {result.total}/{scenarios.length}
           </span>
@@ -318,17 +348,24 @@ export const App = () => {
       {completed ? (
         <section className="mt-8 bg-[#1e293b] rounded-2xl p-6 text-center">
           <div className="text-5xl">🏆</div>
-          <h2 className="text-2xl font-black mt-4">DAY COMPLETE!</h2>
+          <h2 className="text-2xl font-black mt-4">
+            {game.mode === 'practice' ? 'ROUND COMPLETE!' : 'DAY COMPLETE!'}
+          </h2>
           <p className="text-gray-300 mt-3">
-            You completed all eight moderation challenges.
+            {game.mode === 'practice'
+              ? `You completed practice round ${game.practiceRound ?? 1}. Ready for another challenge?`
+              : 'You completed all eight daily moderation challenges.'}
           </p>
           <p className="text-4xl font-black text-orange-400 mt-5">
             {result.correct}/8
           </p>
           <p className="text-gray-400">Correct decisions</p>
+
           <div className="mt-7 bg-[#101827] rounded-2xl p-5 border border-orange-500/40">
             <p className="text-orange-400 text-xs font-bold tracking-widest">
-              YOUR MODERATOR PERSONALITY
+              {game.mode === 'practice'
+                ? 'YOUR ROUND PERSONALITY'
+                : 'YOUR MODERATOR PERSONALITY'}
             </p>
             <div className="text-5xl mt-4">
               {getModeratorPersonality(result).emoji}
@@ -340,9 +377,25 @@ export const App = () => {
               {getModeratorPersonality(result).description}
             </p>
           </div>
-          <p className="mt-5 text-sm text-gray-300">
-            Come back tomorrow for a new daily challenge.
-          </p>
+
+          {game.mode !== 'practice' && (
+            <p className="mt-5 text-sm text-gray-300">
+              Your official daily challenge is complete. You can still practise!
+            </p>
+          )}
+
+          {error && (
+            <p className="mt-4 text-red-400 text-sm">{error}</p>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void startNextRound()}
+            disabled={submitting}
+            className="w-full mt-7 bg-orange-500 hover:bg-orange-600 disabled:opacity-50 p-4 rounded-xl font-black"
+          >
+            {submitting ? 'STARTING ROUND...' : 'NEXT →'}
+          </button>
         </section>
       ) : showFeedback && game.lastDecision ? (
         <section className="mt-8 bg-[#1e293b] rounded-2xl p-6">

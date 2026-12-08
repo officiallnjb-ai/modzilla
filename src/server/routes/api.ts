@@ -5,6 +5,7 @@ import {
   createGameResult,
   recordDecision,
 } from '../../shared/game';
+import { getPracticeScenarios } from '../../shared/practice-session';
 import type {
   Decision,
   GameSessionResponse,
@@ -16,6 +17,10 @@ type StoredSession = {
   result: GameSessionResponse['result'];
   currentIndex: number;
   lastDecision: LastDecision | null;
+  mode?: 'daily' | 'practice';
+  practiceRound?: number;
+  usedPracticeIds?: string[];
+  dailyResult?: GameSessionResponse['result'];
 };
 
 export const api = new Hono();
@@ -89,10 +94,20 @@ const buildResponse = async (
     postId,
     username: username ?? 'player',
     date,
-    scenarios: getDailyScenarios(date),
+    scenarios:
+      session.mode === 'practice'
+        ? getPracticeScenarios(
+            date,
+            session.practiceRound ?? 1,
+            session.usedPracticeIds ?? []
+          )
+        : getDailyScenarios(date),
     result: session.result,
     currentIndex: session.currentIndex,
     lastDecision: session.lastDecision,
+    mode: session.mode ?? 'daily',
+    practiceRound: session.practiceRound ?? 0,
+    dailyResult: session.dailyResult,
   };
 };
 
@@ -154,12 +169,20 @@ api.post('/decision', async (c) => {
     }
 
     const date = getToday();
-    const scenarios = getDailyScenarios(date);
     const session = await loadSession(
       identity.postId,
       identity.userId,
       date
     );
+
+    const scenarios =
+      session.mode === 'practice'
+        ? getPracticeScenarios(
+            date,
+            session.practiceRound ?? 1,
+            session.usedPracticeIds ?? []
+          )
+        : getDailyScenarios(date);
 
     const scenario = scenarios[session.currentIndex];
 
@@ -213,6 +236,79 @@ api.post('/decision', async (c) => {
     console.error('MODZILLA decision failed:', error);
     return c.json(
       { status: 'error', message: 'Unable to record your decision. Please retry.' },
+      500
+    );
+  }
+});
+
+
+// Start the next practice round without changing the official daily result.
+api.post('/next', async (c) => {
+  const identity = getIdentity();
+
+  if (!identity) {
+    return c.json(
+      { status: 'error', message: 'Reddit player or post context is missing.' },
+      401
+    );
+  }
+
+  try {
+    const date = getToday();
+    const session = await loadSession(
+      identity.postId,
+      identity.userId,
+      date
+    );
+
+    if (!session.result.completed) {
+      return c.json(
+        { status: 'error', message: 'Complete the current round first.' },
+        409
+      );
+    }
+
+    if (session.mode !== 'practice') {
+      // Preserve the official daily score permanently in this session.
+      session.dailyResult = session.result;
+      session.mode = 'practice';
+      session.practiceRound = 1;
+      session.usedPracticeIds = [];
+    } else {
+      const completedScenarios = getPracticeScenarios(
+        date,
+        session.practiceRound ?? 1,
+        session.usedPracticeIds ?? []
+      );
+
+      session.usedPracticeIds = [
+        ...(session.usedPracticeIds ?? []),
+        ...completedScenarios.map(item => item.id)
+      ];
+
+      session.practiceRound = (session.practiceRound ?? 1) + 1;
+    }
+
+    session.result = createGameResult();
+    session.currentIndex = 0;
+    session.lastDecision = null;
+
+    const key = getSessionKey(
+      identity.postId,
+      identity.userId,
+      date
+    );
+
+    await redis.set(key, JSON.stringify(session));
+
+    return c.json(
+      await buildResponse(identity.postId, date, session)
+    );
+  } catch (error) {
+    console.error('MODZILLA next round failed:', error);
+
+    return c.json(
+      { status: 'error', message: 'Unable to start the next round. Please retry.' },
       500
     );
   }

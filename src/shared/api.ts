@@ -16,6 +16,9 @@ export type GameSessionResponse = {
   result: GameResult;
   currentIndex: number;
   lastDecision: LastDecision | null;
+  mode?: 'daily' | 'practice';
+  practiceRound?: number;
+  dailyResult?: GameResult;
 };
 
 export type DecisionRequest = {
